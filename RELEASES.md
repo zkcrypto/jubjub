@@ -1,4 +1,7 @@
 # Unreleased
+## Changed
+- `Fr::invert` and `Fr::sqrt` now use shorter fixed addition chains
+  (291 and 289 field operations respectively).
 
 # 0.11.1
 ## Added
