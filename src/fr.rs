@@ -246,6 +246,13 @@ impl Default for Fr {
 #[cfg(feature = "zeroize")]
 impl zeroize::DefaultIsZeroes for Fr {}
 
+#[inline(always)]
+fn square_assign_multi(n: &mut Fr, num_times: usize) {
+    for _ in 0..num_times {
+        *n = n.square();
+    }
+}
+
 impl Fr {
     /// Returns zero, the additive identity.
     #[inline]
@@ -388,12 +395,89 @@ impl Fr {
         // Because r = 3 (mod 4)
         // sqrt can be done with only one exponentiation,
         // via the computation of  self^((r + 1) // 4) (mod r)
-        let sqrt = self.pow_vartime(&[
-            0xb425_c397_b5bd_cb2e,
-            0x299a_0824_f332_0420,
-            0x4199_cec0_404d_0ec0,
-            0x039f_6d3a_994c_ebea,
-        ]);
+        // Addition chain for (r + 1) // 4 (247 squarings, 42 multiplications),
+        // from https://github.com/verifyhash/jubjub-bandersnatch-addition-chains
+        let t1 = self.square();
+        let t2 = t1.square();
+        let t3 = t2.square();
+        let t4 = t3 * self;
+        let t5 = t4 * t2;
+        let t6 = t5.square() * t4;
+        let t7 = t6.square();
+        let t8 = t5 * t7;
+        let t9 = t8 * t7;
+        let t10 = t9.square() * t9;
+        let t11 = t10.square() * self;
+        let t12 = t3 * t11;
+        let t13 = t9 * t3;
+        let t14 = t10 * t3;
+        let mut acc = t12;
+        square_assign_multi(&mut acc, 9);
+        acc.mul_assign(&t13);
+        square_assign_multi(&mut acc, 4);
+        acc.mul_assign(&t11);
+        square_assign_multi(&mut acc, 8);
+        acc.mul_assign(&t8);
+        square_assign_multi(&mut acc, 9);
+        acc.mul_assign(&t8);
+        square_assign_multi(&mut acc, 11);
+        acc.mul_assign(&t14);
+        square_assign_multi(&mut acc, 3);
+        acc.mul_assign(&t6);
+        square_assign_multi(&mut acc, 8);
+        acc.mul_assign(&t12);
+        square_assign_multi(&mut acc, 5);
+        acc.mul_assign(&t13);
+        square_assign_multi(&mut acc, 5);
+        acc.mul_assign(&t5);
+        square_assign_multi(&mut acc, 4);
+        acc.mul_assign(&t11);
+        square_assign_multi(&mut acc, 11);
+        acc.mul_assign(&t14);
+        square_assign_multi(&mut acc, 5);
+        acc.mul_assign(&t13);
+        square_assign_multi(&mut acc, 15);
+        acc.mul_assign(&t9);
+        square_assign_multi(&mut acc, 6);
+        acc.mul_assign(&t5);
+        square_assign_multi(&mut acc, 3);
+        acc.mul_assign(&t14);
+        square_assign_multi(&mut acc, 15);
+        acc.mul_assign(&t8);
+        square_assign_multi(&mut acc, 6);
+        acc.mul_assign(&t5);
+        square_assign_multi(&mut acc, 16);
+        acc.mul_assign(&t12);
+        square_assign_multi(&mut acc, 3);
+        acc.mul_assign(&t11);
+        square_assign_multi(&mut acc, 5);
+        acc.mul_assign(&t9);
+        square_assign_multi(&mut acc, 8);
+        acc.mul_assign(&t9);
+        square_assign_multi(&mut acc, 12);
+        acc.mul_assign(&t5);
+        square_assign_multi(&mut acc, 3);
+        acc.mul_assign(&t9);
+        square_assign_multi(&mut acc, 6);
+        acc.mul_assign(&t10);
+        square_assign_multi(&mut acc, 6);
+        acc.mul_assign(&t5);
+        square_assign_multi(&mut acc, 8);
+        acc.mul_assign(&t11);
+        square_assign_multi(&mut acc, 14);
+        acc.mul_assign(&t11);
+        square_assign_multi(&mut acc, 8);
+        acc.mul_assign(&t9);
+        square_assign_multi(&mut acc, 5);
+        acc.mul_assign(&t11);
+        square_assign_multi(&mut acc, 5);
+        acc.mul_assign(&t5);
+        square_assign_multi(&mut acc, 4);
+        acc.mul_assign(&t13);
+        square_assign_multi(&mut acc, 9);
+        acc.mul_assign(&t11);
+        acc = acc.square();
+        let sqrt = acc;
 
         CtOption::new(
             sqrt,
@@ -439,107 +523,86 @@ impl Fr {
     /// Computes the multiplicative inverse of this element,
     /// failing if the element is zero.
     pub fn invert(&self) -> CtOption<Self> {
-        #[inline(always)]
-        fn square_assign_multi(n: &mut Fr, num_times: usize) {
-            for _ in 0..num_times {
-                *n = n.square();
-            }
-        }
-        // found using https://github.com/kwantam/addchain
-        let mut t1 = self.square();
-        let mut t0 = t1.square();
-        let mut t3 = t0 * t1;
-        let t6 = t3 * self;
-        let t7 = t6 * t1;
-        let t12 = t7 * t3;
-        let t13 = t12 * t0;
-        let t16 = t12 * t3;
-        let t2 = t13 * t3;
-        let t15 = t16 * t3;
-        let t19 = t2 * t0;
-        let t9 = t15 * t3;
-        let t18 = t9 * t3;
-        let t14 = t18 * t1;
-        let t4 = t18 * t0;
-        let t8 = t18 * t3;
-        let t17 = t14 * t3;
-        let t11 = t8 * t3;
-        t1 = t17 * t3;
-        let t5 = t11 * t3;
-        t3 = t5 * t0;
-        t0 = t5.square();
-        square_assign_multi(&mut t0, 5);
-        t0.mul_assign(&t3);
-        square_assign_multi(&mut t0, 6);
-        t0.mul_assign(&t8);
-        square_assign_multi(&mut t0, 7);
-        t0.mul_assign(&t19);
-        square_assign_multi(&mut t0, 6);
-        t0.mul_assign(&t13);
-        square_assign_multi(&mut t0, 8);
-        t0.mul_assign(&t14);
-        square_assign_multi(&mut t0, 6);
-        t0.mul_assign(&t18);
-        square_assign_multi(&mut t0, 7);
-        t0.mul_assign(&t17);
-        square_assign_multi(&mut t0, 5);
-        t0.mul_assign(&t16);
-        square_assign_multi(&mut t0, 3);
-        t0.mul_assign(self);
-        square_assign_multi(&mut t0, 11);
-        t0.mul_assign(&t11);
-        square_assign_multi(&mut t0, 8);
-        t0.mul_assign(&t5);
-        square_assign_multi(&mut t0, 5);
-        t0.mul_assign(&t15);
-        square_assign_multi(&mut t0, 8);
-        t0.mul_assign(self);
-        square_assign_multi(&mut t0, 12);
-        t0.mul_assign(&t13);
-        square_assign_multi(&mut t0, 7);
-        t0.mul_assign(&t9);
-        square_assign_multi(&mut t0, 5);
-        t0.mul_assign(&t15);
-        square_assign_multi(&mut t0, 14);
-        t0.mul_assign(&t14);
-        square_assign_multi(&mut t0, 5);
-        t0.mul_assign(&t13);
-        square_assign_multi(&mut t0, 2);
-        t0.mul_assign(self);
-        square_assign_multi(&mut t0, 6);
-        t0.mul_assign(self);
-        square_assign_multi(&mut t0, 9);
-        t0.mul_assign(&t7);
-        square_assign_multi(&mut t0, 6);
-        t0.mul_assign(&t12);
-        square_assign_multi(&mut t0, 8);
-        t0.mul_assign(&t11);
-        square_assign_multi(&mut t0, 3);
-        t0.mul_assign(self);
-        square_assign_multi(&mut t0, 12);
-        t0.mul_assign(&t9);
-        square_assign_multi(&mut t0, 11);
-        t0.mul_assign(&t8);
-        square_assign_multi(&mut t0, 8);
-        t0.mul_assign(&t7);
-        square_assign_multi(&mut t0, 4);
-        t0.mul_assign(&t6);
-        square_assign_multi(&mut t0, 10);
-        t0.mul_assign(&t5);
-        square_assign_multi(&mut t0, 7);
-        t0.mul_assign(&t3);
-        square_assign_multi(&mut t0, 6);
-        t0.mul_assign(&t4);
-        square_assign_multi(&mut t0, 7);
-        t0.mul_assign(&t3);
-        square_assign_multi(&mut t0, 5);
-        t0.mul_assign(&t2);
-        square_assign_multi(&mut t0, 6);
-        t0.mul_assign(&t2);
-        square_assign_multi(&mut t0, 7);
-        t0.mul_assign(&t1);
+        // Addition chain for r - 2 (250 squarings, 41 multiplications),
+        // from https://github.com/verifyhash/jubjub-bandersnatch-addition-chains
+        let t1 = self.square() * self;
+        let t2 = t1.square();
+        let t3 = t2 * t1;
+        let t4 = t3.square().square().square().square() * t3;
+        let t5 = t4.square();
+        let t6 = t3 * t5;
+        let t7 = t6 * t2;
+        let t8 = t5 * t4;
+        let t9 = t8.square();
+        let t10 = t9 * self;
+        let t11 = t5 * self;
+        let t12 = t10 * t2;
+        let t13 = t10 * t9;
+        let mut acc = t12;
+        square_assign_multi(&mut acc, 7);
+        acc.mul_assign(&t11);
+        square_assign_multi(&mut acc, 8);
+        acc.mul_assign(&t12);
+        square_assign_multi(&mut acc, 9);
+        acc.mul_assign(&t4);
+        square_assign_multi(&mut acc, 10);
+        acc.mul_assign(&t11);
+        square_assign_multi(&mut acc, 7);
+        acc.mul_assign(&t3);
+        square_assign_multi(&mut acc, 2);
+        acc.mul_assign(&t6);
+        square_assign_multi(&mut acc, 5);
+        acc.mul_assign(&t3);
+        square_assign_multi(&mut acc, 8);
+        acc.mul_assign(&t7);
+        square_assign_multi(&mut acc, 9);
+        acc.mul_assign(&t11);
+        square_assign_multi(&mut acc, 9);
+        acc.mul_assign(&t6);
+        square_assign_multi(&mut acc, 8);
+        acc.mul_assign(self);
+        square_assign_multi(&mut acc, 16);
+        acc.mul_assign(&t11);
+        square_assign_multi(&mut acc, 8);
+        acc.mul_assign(&t6);
+        square_assign_multi(&mut acc, 9);
+        acc.mul_assign(self);
+        square_assign_multi(&mut acc, 9);
+        acc.mul_assign(&t4);
+        square_assign_multi(&mut acc, 9);
+        acc.mul_assign(&t7);
+        square_assign_multi(&mut acc, 6);
+        acc.mul_assign(self);
+        square_assign_multi(&mut acc, 11);
+        acc.mul_assign(&t6);
+        square_assign_multi(&mut acc, 10);
+        acc.mul_assign(&t13);
+        square_assign_multi(&mut acc, 6);
+        acc.mul_assign(&t7);
+        square_assign_multi(&mut acc, 9);
+        acc.mul_assign(self);
+        square_assign_multi(&mut acc, 6);
+        acc.mul_assign(&t12);
+        square_assign_multi(&mut acc, 5);
+        acc.mul_assign(&t13);
+        square_assign_multi(&mut acc, 8);
+        acc.mul_assign(&t10);
+        square_assign_multi(&mut acc, 15);
+        acc.mul_assign(&t13);
+        square_assign_multi(&mut acc, 7);
+        acc.mul_assign(&t11);
+        square_assign_multi(&mut acc, 7);
+        acc.mul_assign(&t6);
+        square_assign_multi(&mut acc, 6);
+        acc.mul_assign(&t13);
+        acc = acc.square();
+        acc.mul_assign(&t10);
+        square_assign_multi(&mut acc, 10);
+        acc.mul_assign(&t13);
+        square_assign_multi(&mut acc, 2);
+        acc.mul_assign(self);
 
-        CtOption::new(t0, !self.ct_eq(&Self::zero()))
+        CtOption::new(acc, !self.ct_eq(&Self::zero()))
     }
 
     #[inline]
@@ -1229,6 +1292,32 @@ fn test_sqrt() {
     }
 
     assert_eq!(47, none_count);
+}
+
+#[test]
+fn test_sqrt_is_pow() {
+    // (r + 1) // 4
+    let exp = [
+        0xb425_c397_b5bd_cb2e,
+        0x299a_0824_f332_0420,
+        0x4199_cec0_404d_0ec0,
+        0x039f_6d3a_994c_ebea,
+    ];
+
+    assert_eq!(Fr::zero().sqrt().unwrap(), Fr::zero());
+    assert_eq!(Fr::one().sqrt().unwrap(), Fr::one());
+
+    let mut x = R2;
+    for _ in 0..100 {
+        let expected = x.pow_vartime(&exp);
+        let s = x.sqrt();
+        if expected.square() == x {
+            assert_eq!(s.unwrap(), expected);
+        } else {
+            assert!(bool::from(s.is_none()));
+        }
+        x = x.square() + R;
+    }
 }
 
 #[test]
