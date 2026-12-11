@@ -70,6 +70,13 @@ pub type Base = Fq;
 /// construction.
 pub type Scalar = Fr;
 
+/// The cofactor of the Jubjub curve: the order of the full curve group is
+/// `COFACTOR * r`, where `r` is the order of the prime-order subgroup.
+///
+/// [`ExtendedPoint::mul_by_cofactor`] and [`CofactorGroup::clear_cofactor`]
+/// multiply by exactly this value.
+pub const COFACTOR: u64 = 8;
+
 const FR_MODULUS_BYTES: [u8; 32] = [
     183, 44, 247, 214, 94, 14, 151, 208, 130, 16, 200, 204, 147, 32, 104, 166, 0, 59, 52, 1, 1, 59,
     103, 6, 169, 175, 51, 101, 234, 180, 125, 14,
@@ -425,7 +432,7 @@ impl AffinePoint {
         ExtendedPoint::from(*self).is_identity()
     }
 
-    /// Multiplies this point by the cofactor, producing an
+    /// Multiplies this point by the cofactor [`COFACTOR`], producing an
     /// `ExtendedPoint`
     pub fn mul_by_cofactor(&self) -> ExtendedPoint {
         ExtendedPoint::from(*self).mul_by_cofactor()
@@ -718,7 +725,7 @@ impl ExtendedPoint {
         self.is_torsion_free() & (!self.is_identity())
     }
 
-    /// Multiplies this element by the cofactor `8`.
+    /// Multiplies this element by the cofactor [`COFACTOR`] (`8`).
     pub fn mul_by_cofactor(&self) -> ExtendedPoint {
         self.double().double().double()
     }
@@ -1352,6 +1359,8 @@ impl PrimeGroup for SubgroupPoint {}
 impl CofactorGroup for ExtendedPoint {
     type Subgroup = SubgroupPoint;
 
+    /// Maps this point into the prime-order subgroup by multiplying it by
+    /// [`COFACTOR`].
     fn clear_cofactor(&self) -> Self::Subgroup {
         SubgroupPoint(self.mul_by_cofactor())
     }
@@ -1741,6 +1750,31 @@ fn find_curve_generator() {
 fn test_small_order() {
     for point in EIGHT_TORSION.iter() {
         assert!(bool::from(point.is_small_order()));
+    }
+}
+
+#[test]
+fn test_mul_by_cofactor_matches_cofactor_constant() {
+    let cofactor = Fr::from(COFACTOR);
+
+    // The full-order generator and the 8-torsion points cover both the
+    // prime-order subgroup and the small-order part of the curve.
+    let mut points = vec![ExtendedPoint::from(FULL_GENERATOR)];
+    points.extend(EIGHT_TORSION.iter().map(|p| ExtendedPoint::from(*p)));
+    points.push(ExtendedPoint::from(FULL_GENERATOR) + ExtendedPoint::from(EIGHT_TORSION[3]));
+
+    for point in points {
+        let expected = point * cofactor;
+        assert_eq!(point.mul_by_cofactor(), expected);
+        assert_eq!(AffinePoint::from(point).mul_by_cofactor(), expected);
+        assert_eq!(ExtendedPoint::from(point.clear_cofactor()), expected);
+    }
+
+    // Every point of small order is killed by the cofactor.
+    for point in EIGHT_TORSION.iter() {
+        assert!(bool::from(
+            (ExtendedPoint::from(*point) * cofactor).is_identity()
+        ));
     }
 }
 
