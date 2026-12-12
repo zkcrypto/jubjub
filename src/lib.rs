@@ -511,25 +511,29 @@ impl AffinePoint {
 
             let v2 = v.square();
 
-            ((v2 - Fq::one()) * ((Fq::one() + EDWARDS_D * v2).invert().unwrap_or(Fq::zero())))
-                .sqrt()
-                .and_then(|u| {
-                    // Fix the sign of `u` if necessary
-                    let flip_sign = Choice::from((u.to_bytes()[0] ^ sign) & 1);
-                    let u_negated = -u;
-                    let final_u = Fq::conditional_select(&u, &u_negated, flip_sign);
+            let u_squared =
+                (v2 - Fq::one()) * (Fq::one() + EDWARDS_D * v2).invert().unwrap_or(Fq::zero());
+            Self::from_u_squared(v, u_squared, sign, zip_216_enabled)
+        })
+    }
 
-                    // If u == 0, flip_sign == sign_bit. We therefore want to reject the
-                    // encoding as non-canonical if all of the following occur:
-                    // - ZIP 216 is enabled
-                    // - u == 0
-                    // - flip_sign == true
-                    let u_is_zero = u.ct_eq(&Fq::zero());
-                    CtOption::new(
-                        AffinePoint { u: final_u, v },
-                        !(zip_216_enabled & u_is_zero & flip_sign),
-                    )
-                })
+    fn from_u_squared(v: Fq, u_squared: Fq, sign: u8, zip_216_enabled: Choice) -> CtOption<Self> {
+        u_squared.sqrt().and_then(|u| {
+            // Fix the sign of `u` if necessary
+            let flip_sign = Choice::from((u.to_bytes()[0] ^ sign) & 1);
+            let u_negated = -u;
+            let final_u = Fq::conditional_select(&u, &u_negated, flip_sign);
+
+            // If u == 0, flip_sign == sign_bit. We therefore want to reject the
+            // encoding as non-canonical if all of the following occur:
+            // - ZIP 216 is enabled
+            // - u == 0
+            // - flip_sign == true
+            let u_is_zero = u.ct_eq(&Fq::zero());
+            CtOption::new(
+                AffinePoint { u: final_u, v },
+                !(zip_216_enabled & u_is_zero & flip_sign),
+            )
         })
     }
 
@@ -539,89 +543,46 @@ impl AffinePoint {
     /// according to ZIP 216.
     #[cfg(feature = "alloc")]
     pub fn batch_from_bytes(items: impl Iterator<Item = [u8; 32]>) -> Vec<CtOption<Self>> {
-        use ff::BatchInvert;
-
-        #[derive(Clone, Copy, Default)]
         struct Item {
             sign: u8,
-            v: Fq,
+            v: CtOption<Fq>,
             numerator: Fq,
             denominator: Fq,
+            scratch: Fq,
         }
 
-        impl ConditionallySelectable for Item {
-            fn conditional_select(a: &Self, b: &Self, choice: Choice) -> Self {
-                Item {
-                    sign: u8::conditional_select(&a.sign, &b.sign, choice),
-                    v: Fq::conditional_select(&a.v, &b.v, choice),
-                    numerator: Fq::conditional_select(&a.numerator, &b.numerator, choice),
-                    denominator: Fq::conditional_select(&a.denominator, &b.denominator, choice),
-                }
-            }
-        }
-
-        let items: Vec<_> = items
+        let mut items: Vec<_> = items
             .map(|mut b| {
-                // Grab the sign bit from the representation
                 let sign = b[31] >> 7;
-
-                // Mask away the sign bit
                 b[31] &= 0b0111_1111;
 
-                // Interpret what remains as the v-coordinate
-                Fq::from_bytes(&b).map(|v| {
-                    // -u^2 + v^2 = 1 + d.u^2.v^2
-                    // -u^2 = 1 + d.u^2.v^2 - v^2    (rearrange)
-                    // -u^2 - d.u^2.v^2 = 1 - v^2    (rearrange)
-                    // u^2 + d.u^2.v^2 = v^2 - 1     (flip signs)
-                    // u^2 (1 + d.v^2) = v^2 - 1     (factor)
-                    // u^2 = (v^2 - 1) / (1 + d.v^2) (isolate u^2)
-                    // We know that (1 + d.v^2) is nonzero for all v:
-                    //   (1 + d.v^2) = 0
-                    //   d.v^2 = -1
-                    //   v^2 = -(1 / d)   No solutions, as -(1 / d) is not a square
-
-                    let v2 = v.square();
-
-                    Item {
-                        v,
-                        sign,
-                        numerator: (v2 - Fq::one()),
-                        denominator: Fq::one() + EDWARDS_D * v2,
-                    }
-                })
+                // Keep the validity bit for the final result. Substituting zero for
+                // an invalid v contributes a neutral denominator of one to the batch.
+                let v = Fq::from_bytes(&b);
+                let v2 = v.unwrap_or(Fq::zero()).square();
+                Item {
+                    sign,
+                    v,
+                    numerator: v2 - Fq::one(),
+                    denominator: Fq::one() + EDWARDS_D * v2,
+                    scratch: Fq::zero(),
+                }
             })
             .collect();
 
-        let mut denominators: Vec<_> = items
-            .iter()
-            .map(|item| item.map(|item| item.denominator).unwrap_or(Fq::zero()))
-            .collect();
-        denominators.iter_mut().batch_invert();
+        BatchInverter::invert_with_internal_scratch(
+            &mut items,
+            |item| &mut item.denominator,
+            |item| &mut item.scratch,
+        );
 
         items
             .into_iter()
-            .zip(denominators)
-            .map(|(item, inv_denominator)| {
-                item.and_then(
-                    |Item {
-                         v, sign, numerator, ..
-                     }| {
-                        (numerator * inv_denominator).sqrt().and_then(|u| {
-                            // Fix the sign of `u` if necessary
-                            let flip_sign = Choice::from((u.to_bytes()[0] ^ sign) & 1);
-                            let u_negated = -u;
-                            let final_u = Fq::conditional_select(&u, &u_negated, flip_sign);
-
-                            // If u == 0, flip_sign == sign_bit. We therefore want to reject the
-                            // encoding as non-canonical if all of the following occur:
-                            // - u == 0
-                            // - flip_sign == true
-                            let u_is_zero = u.ct_eq(&Fq::zero());
-                            CtOption::new(AffinePoint { u: final_u, v }, !(u_is_zero & flip_sign))
-                        })
-                    },
-                )
+            .map(|item| {
+                item.v.and_then(|v| {
+                    let u_squared = item.numerator * item.denominator;
+                    Self::from_u_squared(v, u_squared, item.sign, 1.into())
+                })
             })
             .collect()
     }
@@ -1885,17 +1846,48 @@ fn test_serialization_consistency() {
         ],
     ];
 
-    let batched = AffinePoint::batch_from_bytes(v.iter().cloned());
+    #[cfg(feature = "alloc")]
+    let mut batched = AffinePoint::batch_from_bytes(v.iter().copied()).into_iter();
 
-    for (expected_serialized, batch_deserialized) in v.into_iter().zip(batched.into_iter()) {
+    for expected_serialized in v {
         assert!(p.is_on_curve_vartime());
         let affine = AffinePoint::from(p);
         let serialized = affine.to_bytes();
         let deserialized = AffinePoint::from_bytes(serialized).unwrap();
         assert_eq!(affine, deserialized);
-        assert_eq!(affine, batch_deserialized.unwrap());
+        #[cfg(feature = "alloc")]
+        assert_eq!(affine, batched.next().unwrap().unwrap());
         assert_eq!(expected_serialized, serialized);
         p += r#gen;
+    }
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn test_batch_from_bytes_mixed_inputs() {
+    let mut encodings = [[0u8; 32]; 256];
+    for (i, bytes) in encodings.iter_mut().enumerate() {
+        bytes[0] = (i / 2) as u8;
+        bytes[31] = ((i % 2) as u8) << 7;
+    }
+    // Interleave non-field encodings with both signs of small v-coordinates.
+    encodings[0] = [0xff; 32];
+    encodings[127] = [0xff; 32];
+    encodings[255] = [0xff; 32];
+    // The other zero-u point besides the identity also has only one valid sign.
+    encodings[128] = (-Fq::one()).to_bytes();
+    encodings[129] = encodings[128];
+    encodings[129][31] |= 0x80;
+
+    for len in [0, 1, 3, 4, 128, 256] {
+        let batch = AffinePoint::batch_from_bytes(encodings[..len].iter().copied());
+        assert_eq!(batch.len(), len);
+        for (bytes, point) in encodings.iter().zip(batch) {
+            assert_eq!(
+                Option::from(point),
+                Option::<AffinePoint>::from(AffinePoint::from_bytes(*bytes))
+            );
+        }
     }
 }
 
