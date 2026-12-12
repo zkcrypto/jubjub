@@ -1,4 +1,7 @@
 # Unreleased
+## Added
+- `jubjub::COFACTOR`, the cofactor of the curve (`8`), which `mul_by_cofactor` and
+  `clear_cofactor` multiply by.
 
 # 0.11.1
 ## Added
